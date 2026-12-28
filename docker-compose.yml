@@ -1,18 +1,118 @@
-services:
-  backend_validationFM:
-    image: ayehsadocker/spring-current-weather:v1
-    container_name: springweatherapi
-    ports:
-      - "8080:8080"
-    environment:
-      - APP_CORS_ALLOWED_ORIGINS=http://localhostL8081,http://localhost:5173
-    restart: unless-stopped
+name: Full-Stack React & Spring Boot CI/CD
 
-  frontend_react_app:
-    image : ayehsadocker/react-current-weather:v1
-    container_name: reactweatherapi
-    ports:
-      - "8081:80"
-    depends_on:
-      - backend_validationFM
-    restart: unless-stopped  
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  # 1. Detect which folders changed in the monorepo
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            backend:
+              - 'ValidationFM/**'
+            frontend:
+              - 'react-app/**'
+
+  # 2. Backend CI: Test, Build, Scan & Push
+  backend-ci:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: 'maven'
+
+      - name: Run Spring Boot Unit Tests
+        working-directory: ./backend
+        run: ./mvnw test
+
+      - name: Log in to Docker Hub
+        if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build Spring Boot Docker Image
+        run: |
+          docker build -t ${{ secrets.DOCKERHUB_USERNAME }}/spring-current-weather:${{ github.sha }} \
+                       -t ${{ secrets.DOCKERHUB_USERNAME }}/spring-current-weather:latest \
+                       ./backend
+
+      - name: Trivy Vulnerability Scan (Backend)
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ secrets.DOCKERHUB_USERNAME }}/spring-current-weather:${{ github.sha }}
+          severity: 'CRITICAL'
+          exit-code: '1'
+
+      - name: Push Backend Image to Docker Hub
+        if: github.ref == 'refs/heads/main'
+        run: |
+          docker push ${{ secrets.DOCKERHUB_USERNAME }}/spring-current-weather:${{ github.sha }}
+          docker push ${{ secrets.DOCKERHUB_USERNAME }}/spring-current-weather:latest
+
+  # 3. Frontend CI: Lint/Build, Scan & Push
+  frontend-ci:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to Docker Hub
+        if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build React Vite Docker Image
+        run: |
+          docker build --build-arg VITE_API_BASE_URL=http://localhost:8080 \
+                       -t ${{ secrets.DOCKERHUB_USERNAME }}/react-current-weather:${{ github.sha }} \
+                       -t ${{ secrets.DOCKERHUB_USERNAME }}/react-current-weather:latest \
+                       ./frontend
+
+      - name: Trivy Vulnerability Scan (Frontend)
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ secrets.DOCKERHUB_USERNAME }}/react-current-weather:${{ github.sha }}
+          severity: 'CRITICAL'
+          exit-code: '1'
+
+      - name: Push Frontend Image to Docker Hub
+        if: github.ref == 'refs/heads/main'
+        run: |
+          docker push ${{ secrets.DOCKERHUB_USERNAME }}/react-current-weather:${{ github.sha }}
+          docker push ${{ secrets.DOCKERHUB_USERNAME }}/react-current-weather:latest
+
+  # 4. CD: Deploy Updated Containers to Local Windows Docker
+  deploy-local:
+    needs: [changes, backend-ci, frontend-ci]
+    if: ${{ github.ref == 'refs/heads/main' && always() && (needs.backend-ci.result == 'success' || needs.frontend-ci.result == 'success') }}
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pull Latest Images & Restart Containers
+        run: |
+          docker compose pull
+          docker compose up -d --remove-orphans
