@@ -67,7 +67,8 @@ export default function CurrentWeather() {
       {weather && (
         <div>
           <h3>
-            Current Weather at ({weather.latitude},{weather.longitude})
+            Current Weather Condition on location : ({weather.latitude},
+            {weather.longitude})
           </h3>
           <p>Current Temprature : {weather.current_weather.temperature}</p>
           <p>Wind Speed : {weather.current_weather.windspeed}</p>
