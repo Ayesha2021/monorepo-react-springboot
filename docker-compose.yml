@@ -1,0 +1,18 @@
+services:
+  backend_validationFM:
+    image: ayehsadocker/spring-current-weather:v1
+    container_name: springweatherapi
+    ports:
+      - "8080:8080"
+    environment:
+      - APP_CORS_ALLOWED_ORIGINS=http://localhostL8081,http://localhost:5173
+    restart: unless-stopped
+
+  frontend_react_app:
+    image : ayehsadocker/react-current-weather:v1
+    container_name: reactweatherapi
+    ports:
+      - "8081:80"
+    depends_on:
+      - backend_validationFM
+    restart: unless-stopped  
