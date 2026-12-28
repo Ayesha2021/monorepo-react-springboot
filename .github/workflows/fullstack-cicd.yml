@@ -40,7 +40,7 @@ jobs:
           cache: "maven"
 
       - name: Run Spring Boot Unit Tests
-        working-directory: ./backend
+        working-directory: ./ValidationFM
         run: ./mvnw test
 
       - name: Log in to Docker Hub
